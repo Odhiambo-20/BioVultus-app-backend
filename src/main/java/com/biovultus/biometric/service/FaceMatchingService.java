@@ -18,7 +18,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class FaceMatchingService {
     private static final int DIMENSION = 512;
-    private static final double SIMILARITY_THRESHOLD = 0.40;
+    private static final double SIMILARITY_THRESHOLD = 0.30;
     private static final TypeReference<Map<String, Object>> PROFILE_TYPE = new TypeReference<>() {};
 
     private static final List<String> EXCLUDED_FIELDS = List.of(
