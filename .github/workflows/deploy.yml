@@ -1,0 +1,39 @@
+name: Deploy BioVultus Backend
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to server
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          script_stop: true
+          script: |
+            set -e
+            cd /opt/biovultus/deploy/java
+            git fetch origin main
+            git reset --hard origin/main
+            test -f src/main/resources/models/adaface_ir_101.onnx
+            mvn clean package -DskipTests
+            docker build --no-cache -t biovultus-java-api:latest .
+            docker rm -f biovultus-java-api || true
+            DB_PASSWORD="$(grep '^POSTGRES_PASSWORD=' /opt/biovultus/server/.env | cut -d= -f2-)"
+            docker run -d \
+              --name biovultus-java-api \
+              --network biovultus_private \
+              -p 127.0.0.1:18001:8080 \
+              -e SPRING_PROFILES_ACTIVE=dev \
+              -e SPRING_FLYWAY_BASELINE_ON_MIGRATE=true \
+              -e DATABASE_URL=jdbc:postgresql://server-postgres-1:5432/biovultus \
+              -e DATABASE_USERNAME=biovultus_user \
+              -e DATABASE_PASSWORD="$DB_PASSWORD" \
+              biovultus-java-api:latest
+            sleep 10
+            docker logs --tail 100 biovultus-java-api
