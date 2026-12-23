@@ -32,7 +32,7 @@ public class FaceRecordRepository {
     public List<V2MatchRow> findNearestV2(double[] normalizedQuery, int limit) {
         String vector = toVectorLiteral(normalizedQuery);
         return jdbc.query(
-                "SELECT p.id::text AS person_id, p.first_name, p.middle_name, p.last_name, " +
+                "SELECT t.id::text AS template_id, p.id::text AS person_id, p.first_name, p.middle_name, p.last_name, " +
                         "p.status, p.age, p.gender, p.address, " +
                         "1 - (t.embedding_vector <=> ?::vector) AS similarity " +
                         "FROM biovultus_v2.biometric_templates t " +
@@ -40,10 +40,44 @@ public class FaceRecordRepository {
                         "WHERE t.is_active = TRUE AND p.deleted_at IS NULL " +
                         "ORDER BY t.embedding_vector <=> ?::vector LIMIT ?",
                 ps -> { ps.setString(1, vector); ps.setString(2, vector); ps.setInt(3, limit); },
-                (rs, row) -> new V2MatchRow(rs.getString("person_id"), rs.getString("first_name"),
+                (rs, row) -> new V2MatchRow(rs.getString("template_id"), rs.getString("person_id"), rs.getString("first_name"),
                         rs.getString("middle_name"), rs.getString("last_name"), rs.getString("status"),
                         rs.getString("age"), rs.getString("gender"), rs.getString("address"),
                         rs.getDouble("similarity")));
+    }
+
+    public UUID startV2Session() {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO biovultus_v2.scan_sessions (id, source, status) VALUES (?, 'API', 'PROCESSING')", id);
+        return id;
+    }
+
+    public void finishV2Session(UUID sessionId, String status) {
+        jdbc.update("UPDATE biovultus_v2.scan_sessions SET completed_at=CURRENT_TIMESTAMP, status=? WHERE id=?", status, sessionId);
+    }
+
+    public void startV2Match(UUID sessionId, UUID requestId, double threshold, int limit) {
+        jdbc.update("INSERT INTO biovultus_v2.match_requests " +
+                "(id, scan_session_id, algorithm_name, model_version, embedding_dimension, threshold_used, candidate_limit, decision) " +
+                "VALUES (?, ?, 'AdaFace', 'adaface_ir101', 512, ?, ?, 'PROCESSING')",
+                requestId, sessionId, threshold, limit);
+    }
+
+    public void finishV2Match(UUID requestId, String decision) {
+        jdbc.update("UPDATE biovultus_v2.match_requests SET completed_at=CURRENT_TIMESTAMP, decision=? WHERE id=?",
+                decision, requestId);
+    }
+
+    public void saveV2Candidates(UUID requestId, List<V2CandidateScore> scores, double threshold) {
+        jdbc.batchUpdate("INSERT INTO biovultus_v2.match_candidates " +
+                "(id, match_request_id, person_id, template_id, similarity, rank, threshold_used, accepted, decision_reason) " +
+                "VALUES (?, ?, ?::uuid, ?::uuid, ?, ?, ?, ?, ?)", scores, scores.size(), (ps, score) -> {
+                    ps.setObject(1, UUID.randomUUID()); ps.setObject(2, requestId);
+                    ps.setString(3, score.personId()); ps.setString(4, score.templateId());
+                    ps.setDouble(5, score.similarity()); ps.setInt(6, score.rank());
+                    ps.setDouble(7, threshold); ps.setBoolean(8, score.similarity() > threshold);
+                    ps.setString(9, score.similarity() > threshold ? "ABOVE_THRESHOLD" : "BELOW_THRESHOLD");
+                });
     }
 
     public void saveMatchScores(UUID matchId, List<MatchScore> scores, String decision) {
@@ -72,7 +106,8 @@ public class FaceRecordRepository {
     }
 
     public record FaceRecordRow(String personId, String embeddingJson, String personJson, double similarity) {}
-    public record V2MatchRow(String personId, String firstName, String middleName, String lastName,
+    public record V2MatchRow(String templateId, String personId, String firstName, String middleName, String lastName,
                              String status, String age, String gender, String address, double similarity) {}
+    public record V2CandidateScore(String templateId, String personId, double similarity, int rank) {}
     public record MatchScore(String personId, double similarity) {}
 }

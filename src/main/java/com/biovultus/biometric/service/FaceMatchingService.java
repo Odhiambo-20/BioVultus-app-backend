@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -28,12 +29,15 @@ public class FaceMatchingService {
     private final FaceRecordRepository repository;
     private final ObjectMapper objectMapper;
     private final V2ShadowMatchingService v2Shadow;
+    private final boolean v2PrimaryEnabled;
 
     public FaceMatchingService(FaceRecordRepository repository, ObjectMapper objectMapper,
-                               V2ShadowMatchingService v2Shadow) {
+                               V2ShadowMatchingService v2Shadow,
+                               @Value("${biometric.v2.primary.enabled:false}") boolean v2PrimaryEnabled) {
         this.repository = repository;
         this.objectMapper = objectMapper;
         this.v2Shadow = v2Shadow;
+        this.v2PrimaryEnabled = v2PrimaryEnabled;
     }
 
     public FaceMatchResponse search(float[] incomingEmbedding) {
@@ -41,7 +45,32 @@ public class FaceMatchingService {
         final double[] query = normalize(incomingEmbedding);
         final List<ScoredCandidate> candidates = new ArrayList<>();
         final List<FaceRecordRow> nearestRows = repository.findNearest(query, 50);
+        final List<com.biovultus.biometric.repository.FaceRecordRepository.V2MatchRow> v2Rows =
+                repository.findNearestV2(query, 50);
         v2Shadow.compare(query, nearestRows);
+        final UUID v2SessionId = repository.startV2Session();
+        final UUID v2RequestId = UUID.randomUUID();
+        repository.startV2Match(v2SessionId, v2RequestId, SIMILARITY_THRESHOLD, 50);
+        repository.saveV2Candidates(v2RequestId, v2Rows.stream().map((row) ->
+                new FaceRecordRepository.V2CandidateScore(row.templateId(), row.personId(), row.similarity(), v2Rows.indexOf(row) + 1)).toList(), SIMILARITY_THRESHOLD);
+
+        if (v2PrimaryEnabled) {
+            for (var row : v2Rows) {
+                if (row.similarity() > SIMILARITY_THRESHOLD) {
+                    Map<String, Object> person = new LinkedHashMap<>();
+                    person.put("firstName", row.firstName()); person.put("middleName", row.middleName());
+                    person.put("lastName", row.lastName()); person.put("status", row.status());
+                    person.put("age", row.age()); person.put("gender", row.gender()); person.put("address", row.address());
+                    candidates.add(new ScoredCandidate(row.personId(), row.similarity(), sanitize(person)));
+                }
+            }
+            String decision = candidates.isEmpty() ? "NO_MATCH" : candidates.size() == 1 ? "CANDIDATE_FOUND" : "MULTIPLE_DIFFERENT_PROFILES";
+            repository.finishV2Match(v2RequestId, decision);
+            repository.finishV2Session(v2SessionId, decision);
+            return response(decision, candidates);
+        }
+        repository.finishV2Match(v2RequestId, "SHADOW_ONLY");
+        repository.finishV2Session(v2SessionId, "SHADOW_ONLY");
 
         for (FaceRecordRow row : nearestRows) {
             try {

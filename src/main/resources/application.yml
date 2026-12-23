@@ -30,6 +30,8 @@ biovultus:
 
 biometric:
   v2:
+    primary:
+      enabled: ${BIOMETRIC_V2_PRIMARY_ENABLED:false}
     shadow:
       enabled: ${BIOMETRIC_V2_SHADOW_ENABLED:false}
   similarity-threshold: ${BIOMETRIC_SIMILARITY_THRESHOLD:0.30}
