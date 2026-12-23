@@ -30,24 +30,32 @@ public class FaceMatchingService {
     private final ObjectMapper objectMapper;
     private final V2ShadowMatchingService v2Shadow;
     private final boolean v2PrimaryEnabled;
+    private final boolean v2ShadowEnabled;
 
     public FaceMatchingService(FaceRecordRepository repository, ObjectMapper objectMapper,
                                V2ShadowMatchingService v2Shadow,
-                               @Value("${biometric.v2.primary.enabled:false}") boolean v2PrimaryEnabled) {
+                               @Value("${biometric.v2.primary.enabled:false}") boolean v2PrimaryEnabled,
+                               @Value("${biometric.v2.shadow.enabled:false}") boolean v2ShadowEnabled) {
         this.repository = repository;
         this.objectMapper = objectMapper;
         this.v2Shadow = v2Shadow;
         this.v2PrimaryEnabled = v2PrimaryEnabled;
+        this.v2ShadowEnabled = v2ShadowEnabled;
     }
 
     public FaceMatchResponse search(float[] incomingEmbedding) {
         validateEmbedding(incomingEmbedding);
         final double[] query = normalize(incomingEmbedding);
         final List<ScoredCandidate> candidates = new ArrayList<>();
-        final List<FaceRecordRow> nearestRows = repository.findNearest(query, 50);
+        // Legacy public.* tables may be absent after V2 cutover. Query them only
+        // while explicitly running legacy fallback or shadow comparison.
+        final List<FaceRecordRow> nearestRows = (!v2PrimaryEnabled || v2ShadowEnabled)
+                ? repository.findNearest(query, 50) : List.of();
         final List<com.biovultus.biometric.repository.FaceRecordRepository.V2MatchRow> v2Rows =
                 repository.findNearestV2(query, 50);
-        v2Shadow.compare(query, nearestRows);
+        if (v2ShadowEnabled) {
+            v2Shadow.compare(query, nearestRows);
+        }
         final UUID v2SessionId = repository.startV2Session();
         final UUID v2RequestId = UUID.randomUUID();
         final UUID scanFaceId = repository.saveScanFace(v2SessionId, 0);
