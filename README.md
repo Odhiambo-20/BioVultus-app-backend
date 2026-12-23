@@ -167,6 +167,128 @@ The request, session, candidates, and audit events are persisted in the V2
 tables. Only sanitized person metadata is returned to the FE; biometric
 vectors and enrolled images are excluded from the response.
 
+## View latest matching logs and similarity comparisons
+
+### View backend logs by time
+
+Show matching-related logs from the last hour and continue following new
+entries:
+
+```bash
+docker logs --since 1h -f biovultus-java-api 2>&1 | \
+  grep --line-buffered -iE 'FACE_MATCH|V2Shadow|similarity|candidate|NO_MATCH|CANDIDATE_FOUND'
+```
+
+For a fixed time window, replace `1h` with values such as `10m`, `30m`, or
+`24h`:
+
+```bash
+docker logs --since 10m biovultus-java-api 2>&1 | \
+  grep -iE 'FACE_MATCH|similarity|candidate|NO_MATCH|CANDIDATE_FOUND'
+```
+
+### View the latest request and every comparison score
+
+This shows the latest request, its decision, threshold, and every enrolled
+template compared with the submitted embedding:
+
+```bash
+docker exec -it server-postgres-1 psql \
+  -U biovultus_user -d biovultus \
+  -c "SELECT
+        mr.started_at,
+        mr.id AS request_id,
+        mr.decision,
+        mr.threshold_used,
+        mc.person_id,
+        p.first_name,
+        p.last_name,
+        mc.similarity,
+        mc.rank,
+        mc.accepted,
+        mc.decision_reason
+      FROM biovultus_v2.match_requests mr
+      JOIN biovultus_v2.match_candidates mc
+        ON mc.match_request_id = mr.id
+      LEFT JOIN biovultus_v2.persons p
+        ON p.id = mc.person_id
+      WHERE mr.id = (
+        SELECT id
+        FROM biovultus_v2.match_requests
+        ORDER BY started_at DESC
+        LIMIT 1
+      )
+      ORDER BY mc.rank;"
+```
+
+### View the latest successful match
+
+```bash
+docker exec -it server-postgres-1 psql \
+  -U biovultus_user -d biovultus \
+  -c "SELECT
+        mr.started_at,
+        mr.id AS request_id,
+        mr.threshold_used,
+        mc.person_id,
+        p.first_name,
+        p.last_name,
+        mc.similarity,
+        mc.rank,
+        mc.accepted,
+        mc.decision_reason
+      FROM biovultus_v2.match_requests mr
+      JOIN biovultus_v2.match_candidates mc
+        ON mc.match_request_id = mr.id
+      LEFT JOIN biovultus_v2.persons p
+        ON p.id = mc.person_id
+      WHERE mr.decision = 'CANDIDATE_FOUND'
+        AND mr.id = (
+          SELECT id
+          FROM biovultus_v2.match_requests
+          WHERE decision = 'CANDIDATE_FOUND'
+          ORDER BY started_at DESC
+          LIMIT 1
+        )
+      ORDER BY mc.rank;"
+```
+
+### View the latest unknown/no-match comparison
+
+This displays the unknown scan's similarity against every existing enrolled
+person. All rows should normally be rejected because they are at or below the
+configured threshold:
+
+```bash
+docker exec -it server-postgres-1 psql \
+  -U biovultus_user -d biovultus \
+  -c "SELECT
+        mr.started_at,
+        mr.id AS request_id,
+        mr.threshold_used,
+        mc.person_id,
+        p.first_name,
+        p.last_name,
+        mc.similarity,
+        mc.rank,
+        mc.accepted,
+        mc.decision_reason
+      FROM biovultus_v2.match_requests mr
+      JOIN biovultus_v2.match_candidates mc
+        ON mc.match_request_id = mr.id
+      LEFT JOIN biovultus_v2.persons p
+        ON p.id = mc.person_id
+      WHERE mr.decision = 'NO_MATCH'
+        AND mr.id = (
+          SELECT id
+          FROM biovultus_v2.match_requests
+          WHERE decision = 'NO_MATCH'
+          ORDER BY started_at DESC
+          LIMIT 1
+        )
+      ORDER BY mc.rank;"
+```
+
 ## Inspect all V2 tables
 
 The following server-side loop lists every table in `biovultus_v2` and prints
