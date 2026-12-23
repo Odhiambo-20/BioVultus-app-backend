@@ -34,6 +34,8 @@ jobs:
               -e DATABASE_URL=jdbc:postgresql://server-postgres-1:5432/biovultus \
               -e DATABASE_USERNAME=biovultus_user \
               -e DATABASE_PASSWORD="$DB_PASSWORD" \
+              -e BIOMETRIC_V2_PRIMARY_ENABLED=true \
+              -e BIOMETRIC_V2_SHADOW_ENABLED=false \
               biovultus-java-api:latest
             sleep 10
             docker logs --tail 100 biovultus-java-api
