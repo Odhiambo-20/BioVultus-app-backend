@@ -99,3 +99,31 @@ docker exec -it server-postgres-1 psql \
 
 `similarity` is the cosine-similarity score between the submitted face
 embedding and the enrolled person's stored 512-dimensional embedding.
+
+## Inspect all V2 tables
+
+The following server-side loop lists every table in `biovultus_v2` and prints
+all rows from each table. It is useful for pilot validation and troubleshooting:
+
+```bash
+for table in $(docker exec server-postgres-1 psql \
+  -U biovultus_user -d biovultus -At \
+  -c "SELECT tablename
+      FROM pg_tables
+      WHERE schemaname = 'biovultus_v2'
+      ORDER BY tablename;"); do
+
+  echo
+  echo "========== biovultus_v2.$table =========="
+
+  docker exec -i server-postgres-1 psql \
+    -U biovultus_user -d biovultus \
+    -P pager=off \
+    -c "SELECT * FROM biovultus_v2.\"$table\";"
+done
+```
+
+Run it from the server shell, where Docker and `server-postgres-1` are
+available. This command can print personally identifiable information and full
+biometric vectors from `biometric_templates`; use it only for controlled
+administrative diagnostics and avoid sharing its output.
