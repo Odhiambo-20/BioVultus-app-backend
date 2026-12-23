@@ -289,6 +289,51 @@ docker exec -it server-postgres-1 psql \
       ORDER BY mc.rank;"
 ```
 
+### When Docker logs show no match output
+
+An empty result from the Docker log filters does not necessarily mean that
+matching failed. The Java service persists match details in PostgreSQL, but it
+does not print every cosine-similarity score to the container log.
+
+Use this query to view all persisted comparison scores:
+
+```bash
+docker exec -it server-postgres-1 psql \
+  -U biovultus_user -d biovultus \
+  -c "SELECT
+        mr.started_at,
+        mr.id AS request_id,
+        mr.decision,
+        mr.threshold_used,
+        mc.person_id,
+        p.first_name,
+        p.last_name,
+        mc.similarity,
+        mc.rank,
+        mc.accepted,
+        mc.decision_reason
+      FROM biovultus_v2.match_requests mr
+      JOIN biovultus_v2.match_candidates mc
+        ON mc.match_request_id = mr.id
+      LEFT JOIN biovultus_v2.persons p
+        ON p.id = mc.person_id
+      ORDER BY mr.started_at DESC, mc.rank;"
+```
+
+Use this query to confirm that requests were created during the last hour:
+
+```bash
+docker exec -it server-postgres-1 psql \
+  -U biovultus_user -d biovultus \
+  -c "SELECT id, decision, threshold_used, started_at
+      FROM biovultus_v2.match_requests
+      WHERE started_at >= NOW() - INTERVAL '1 hour'
+      ORDER BY started_at DESC;"
+```
+
+The authoritative similarity audit is
+`biovultus_v2.match_candidates`; Docker logs are only operational diagnostics.
+
 ## Inspect all V2 tables
 
 The following server-side loop lists every table in `biovultus_v2` and prints
@@ -316,3 +361,54 @@ Run it from the server shell, where Docker and `server-postgres-1` are
 available. This command can print personally identifiable information and full
 biometric vectors from `biometric_templates`; use it only for controlled
 administrative diagnostics and avoid sharing its output.
+
+## List database tables and interpret the output
+
+List every relation visible in the database:
+
+```bash
+docker exec -it server-postgres-1 psql \
+  -U biovultus_user -d biovultus \
+  -c "\\dt *.*"
+```
+
+This includes BioVultus tables as well as PostgreSQL internal tables. To list
+application tables with their schema and estimated row counts, use:
+
+```bash
+docker exec -it server-postgres-1 psql \
+  -U biovultus_user -d biovultus \
+  -c "SELECT schemaname, relname AS table_name, n_live_tup AS estimated_rows
+      FROM pg_stat_user_tables
+      ORDER BY schemaname, relname;"
+```
+
+The important application tables are:
+
+| Table | Purpose |
+| --- | --- |
+| `biovultus_v2.audit_events` | Audit trail for matching and enrollment events. |
+| `biovultus_v2.biometric_templates` | Active enrolled 512-dimensional face embeddings. |
+| `biovultus_v2.enrollment_reviews` | Enrollment approval and review decisions. |
+| `biovultus_v2.enrollments` | Enrollment workflow records. |
+| `biovultus_v2.match_candidates` | Every cosine-similarity comparison for a request. |
+| `biovultus_v2.match_requests` | One record for each biometric matching request. |
+| `biovultus_v2.person_images` | Enrolled image metadata and storage keys. |
+| `biovultus_v2.person_status_history` | Historical status changes for enrolled people. |
+| `biovultus_v2.persons` | Enrolled person metadata. |
+| `biovultus_v2.scan_faces` | Face detections associated with scan sessions. |
+| `biovultus_v2.scan_sessions` | The lifecycle and result of each scan. |
+| `public.users` | Application login/user accounts outside the V2 schema. |
+
+At the time this documentation was written, the V2 data consisted of 4
+persons, 4 images, 4 embeddings, 7 match requests, 28 candidate comparisons,
+7 scan sessions, 10 audit events, 5 scan-face records, 4 status-history
+records, and 0 enrollment reviews. Row counts can change as the system is
+used, so treat the row-count query as authoritative.
+
+`information_schema`, `pg_catalog`, and `pg_toast` are PostgreSQL system
+schemas. They support database operation and must not be modified or deleted.
+
+If a query filtered by a recent time window returns `(0 rows)`, it means no
+matching request was created during that window at the time the query ran; it
+does not by itself prove that the matching service failed.
