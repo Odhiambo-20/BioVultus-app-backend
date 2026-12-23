@@ -52,15 +52,36 @@ public class FaceRecordRepository {
         return id;
     }
 
+    public UUID saveScanFace(UUID sessionId, int faceIndex) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("INSERT INTO biovultus_v2.scan_faces (id, scan_session_id, face_index) VALUES (?, ?, ?)",
+                id, sessionId, faceIndex);
+        return id;
+    }
+
+    public void saveAudit(UUID requestId, UUID sessionId, String action, String result) {
+        jdbc.update("INSERT INTO biovultus_v2.audit_events " +
+                "(id, event_id, action, resource_type, resource_id, request_id, result) " +
+                "VALUES (?, ?, ?, 'SCAN_SESSION', ?, ?, ?)",
+                UUID.randomUUID(), UUID.randomUUID(), action, sessionId, requestId, result);
+    }
+
+    public void saveEnrollment(UUID personId, long enrollmentNumber, String source, double qualityScore) {
+        jdbc.update("INSERT INTO biovultus_v2.enrollments " +
+                "(id, person_id, enrollment_number, enrollment_source, quality_score, workflow_status) " +
+                "VALUES (?, ?, ?, ?, ?, 'APPROVED')",
+                UUID.randomUUID(), personId, enrollmentNumber, source, qualityScore);
+    }
+
     public void finishV2Session(UUID sessionId, String status) {
         jdbc.update("UPDATE biovultus_v2.scan_sessions SET completed_at=CURRENT_TIMESTAMP, status=? WHERE id=?", status, sessionId);
     }
 
-    public void startV2Match(UUID sessionId, UUID requestId, double threshold, int limit) {
+    public void startV2Match(UUID sessionId, UUID scanFaceId, UUID requestId, double threshold, int limit) {
         jdbc.update("INSERT INTO biovultus_v2.match_requests " +
-                "(id, scan_session_id, algorithm_name, model_version, embedding_dimension, threshold_used, candidate_limit, decision) " +
-                "VALUES (?, ?, 'AdaFace', 'adaface_ir101', 512, ?, ?, 'PROCESSING')",
-                requestId, sessionId, threshold, limit);
+                "(id, scan_session_id, scan_face_id, algorithm_name, model_version, embedding_dimension, threshold_used, candidate_limit, decision) " +
+                "VALUES (?, ?, ?, 'AdaFace', 'adaface_ir101', 512, ?, ?, 'PROCESSING')",
+                requestId, sessionId, scanFaceId, threshold, limit);
     }
 
     public void finishV2Match(UUID requestId, String decision) {

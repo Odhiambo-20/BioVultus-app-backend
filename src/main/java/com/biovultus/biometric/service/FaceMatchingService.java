@@ -50,7 +50,10 @@ public class FaceMatchingService {
         v2Shadow.compare(query, nearestRows);
         final UUID v2SessionId = repository.startV2Session();
         final UUID v2RequestId = UUID.randomUUID();
-        repository.startV2Match(v2SessionId, v2RequestId, SIMILARITY_THRESHOLD, 50);
+        final UUID scanFaceId = repository.saveScanFace(v2SessionId, 0);
+        repository.startV2Match(v2SessionId, scanFaceId, v2RequestId, SIMILARITY_THRESHOLD, 50);
+        // Link the request to the detected face without persisting the submitted image or embedding.
+        repository.saveAudit(v2RequestId, v2SessionId, "FACE_MATCH_REQUEST", "PROCESSING");
         repository.saveV2Candidates(v2RequestId, v2Rows.stream().map((row) ->
                 new FaceRecordRepository.V2CandidateScore(row.templateId(), row.personId(), row.similarity(), v2Rows.indexOf(row) + 1)).toList(), SIMILARITY_THRESHOLD);
 
@@ -67,10 +70,12 @@ public class FaceMatchingService {
             String decision = candidates.isEmpty() ? "NO_MATCH" : candidates.size() == 1 ? "CANDIDATE_FOUND" : "MULTIPLE_DIFFERENT_PROFILES";
             repository.finishV2Match(v2RequestId, decision);
             repository.finishV2Session(v2SessionId, decision);
+            repository.saveAudit(v2RequestId, v2SessionId, "FACE_MATCH_COMPLETED", decision);
             return response(decision, candidates);
         }
         repository.finishV2Match(v2RequestId, "SHADOW_ONLY");
         repository.finishV2Session(v2SessionId, "SHADOW_ONLY");
+        repository.saveAudit(v2RequestId, v2SessionId, "FACE_MATCH_COMPLETED", "SHADOW_ONLY");
 
         for (FaceRecordRow row : nearestRows) {
             try {
