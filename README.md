@@ -100,6 +100,73 @@ docker exec -it server-postgres-1 psql \
 `similarity` is the cosine-similarity score between the submitted face
 embedding and the enrolled person's stored 512-dimensional embedding.
 
+## Search algorithm and query flow
+
+The backend uses **cosine similarity** over 512-dimensional AdaFace
+embeddings. PostgreSQL `pgvector` performs the vector search using the cosine
+distance operator:
+
+```text
+embedding_vector <=> query_vector
+```
+
+The application converts that distance to a similarity score:
+
+```text
+similarity = 1 - cosine_distance
+```
+
+### V2 search process
+
+1. The FE sends one 512-value embedding to the Java API.
+2. The backend validates that the embedding has exactly 512 values.
+3. The incoming embedding is L2-normalized.
+4. PostgreSQL searches active rows in
+   `biovultus_v2.biometric_templates`, joined to
+   `biovultus_v2.persons`.
+5. Deleted persons and inactive templates are excluded.
+6. Results are ordered by cosine distance, nearest first, and limited to the
+   top 50 candidates.
+7. Each candidate's similarity is compared with the configured threshold,
+   currently `0.30`.
+8. Every candidate score is persisted in
+   `biovultus_v2.match_candidates`.
+9. Candidates above the threshold are returned to the FE with text metadata
+   only. The submitted scan image and embedding are not stored.
+
+The core V2 query is equivalent to:
+
+```sql
+SELECT
+  t.id AS template_id,
+  p.id AS person_id,
+  1 - (t.embedding_vector <=> :query_vector::vector) AS similarity
+FROM biovultus_v2.biometric_templates t
+JOIN biovultus_v2.persons p ON p.id = t.person_id
+WHERE t.is_active = TRUE
+  AND p.deleted_at IS NULL
+ORDER BY t.embedding_vector <=> :query_vector::vector
+LIMIT 50;
+```
+
+The V2 vector column has an HNSW index using `vector_cosine_ops`, allowing
+nearest-neighbor searches without comparing the application code manually
+against every embedding. The relevant implementation is
+`FaceRecordRepository.findNearestV2()`.
+
+### Match decisions
+
+The comparison uses a strict `similarity > threshold` check:
+
+- At or below `0.30`: `NO_MATCH` when no candidate passes.
+- Above `0.30`: candidate is accepted.
+- One accepted candidate: `CANDIDATE_FOUND`.
+- Multiple accepted candidates: `MULTIPLE_DIFFERENT_PROFILES`.
+
+The request, session, candidates, and audit events are persisted in the V2
+tables. Only sanitized person metadata is returned to the FE; biometric
+vectors and enrolled images are excluded from the response.
+
 ## Inspect all V2 tables
 
 The following server-side loop lists every table in `biovultus_v2` and prints
