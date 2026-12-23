@@ -27,10 +27,13 @@ public class FaceMatchingService {
 
     private final FaceRecordRepository repository;
     private final ObjectMapper objectMapper;
+    private final V2ShadowMatchingService v2Shadow;
 
-    public FaceMatchingService(FaceRecordRepository repository, ObjectMapper objectMapper) {
+    public FaceMatchingService(FaceRecordRepository repository, ObjectMapper objectMapper,
+                               V2ShadowMatchingService v2Shadow) {
         this.repository = repository;
         this.objectMapper = objectMapper;
+        this.v2Shadow = v2Shadow;
     }
 
     public FaceMatchResponse search(float[] incomingEmbedding) {
@@ -38,6 +41,7 @@ public class FaceMatchingService {
         final double[] query = normalize(incomingEmbedding);
         final List<ScoredCandidate> candidates = new ArrayList<>();
         final List<FaceRecordRow> nearestRows = repository.findNearest(query, 50);
+        v2Shadow.compare(query, nearestRows);
 
         for (FaceRecordRow row : nearestRows) {
             try {

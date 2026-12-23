@@ -28,6 +28,12 @@ biovultus:
   biometric:
     adaface-model: ${ADAFACE_MODEL:/opt/biovultus/models/adaface_ir_101.onnx}
 
+biometric:
+  v2:
+    shadow:
+      enabled: ${BIOMETRIC_V2_SHADOW_ENABLED:false}
+  similarity-threshold: ${BIOMETRIC_SIMILARITY_THRESHOLD:0.30}
+
 management:
   endpoints:
     web:

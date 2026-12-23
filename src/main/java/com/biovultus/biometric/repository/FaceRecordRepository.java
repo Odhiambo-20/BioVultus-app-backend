@@ -29,6 +29,23 @@ public class FaceRecordRepository {
                         resultSet.getDouble("similarity")));
     }
 
+    public List<V2MatchRow> findNearestV2(double[] normalizedQuery, int limit) {
+        String vector = toVectorLiteral(normalizedQuery);
+        return jdbc.query(
+                "SELECT p.id::text AS person_id, p.first_name, p.middle_name, p.last_name, " +
+                        "p.status, p.age, p.gender, p.address, " +
+                        "1 - (t.embedding_vector <=> ?::vector) AS similarity " +
+                        "FROM biovultus_v2.biometric_templates t " +
+                        "JOIN biovultus_v2.persons p ON p.id = t.person_id " +
+                        "WHERE t.is_active = TRUE AND p.deleted_at IS NULL " +
+                        "ORDER BY t.embedding_vector <=> ?::vector LIMIT ?",
+                ps -> { ps.setString(1, vector); ps.setString(2, vector); ps.setInt(3, limit); },
+                (rs, row) -> new V2MatchRow(rs.getString("person_id"), rs.getString("first_name"),
+                        rs.getString("middle_name"), rs.getString("last_name"), rs.getString("status"),
+                        rs.getString("age"), rs.getString("gender"), rs.getString("address"),
+                        rs.getDouble("similarity")));
+    }
+
     public void saveMatchScores(UUID matchId, List<MatchScore> scores, String decision) {
         if (scores.isEmpty()) return;
         jdbc.batchUpdate(
@@ -55,5 +72,7 @@ public class FaceRecordRepository {
     }
 
     public record FaceRecordRow(String personId, String embeddingJson, String personJson, double similarity) {}
+    public record V2MatchRow(String personId, String firstName, String middleName, String lastName,
+                             String status, String age, String gender, String address, double similarity) {}
     public record MatchScore(String personId, double similarity) {}
 }
